@@ -1,148 +1,185 @@
-// All sound is synthesised live with Web Audio: engine hum, skid, chimes, fanfare.
-// No audio files, no network. M toggles mute. Safe to call before any user gesture:
-// the context is created lazily on first input.
-export class AudioEngine {
+// All sound is synthesized with Web Audio: no audio files. The engine is a
+// sawtooth whose pitch climbs inside each of five gears and steps down at
+// every shift (with a click), the skid is filtered noise, and the lap chime,
+// finish fanfare and boost whoosh are short scheduled phrases.
+export class SoundEngine {
   constructor() {
     this.ctx = null;
-    this.master = null;
-    this.engineOsc1 = null;
-    this.engineOsc2 = null;
-    this.engineGain = null;
     this.muted = false;
-    this.skidNode = null;
-    this.skidGain = null;
-    this.gear = undefined; // last gearbox step, for the shift click
+    this._engineOsc = null;
+    this._engineOsc2 = null;
+    this._engineGain = null;
+    this._skidGain = null;
+    this._skidSrc = null;
+    this._lastGear = -1;
+    this._whooshAt = 0;
   }
 
+  // Browsers only let audio start after a user gesture, so the game calls
+  // this from its first keypress or click. Safe to call repeatedly.
   ensure() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume();
-      return true;
+      return;
     }
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return false;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.5;
-      this.master.connect(this.ctx.destination);
-      // Engine: detuned saw + square, low-passed.
-      this.engineGain = this.ctx.createGain();
-      this.engineGain.gain.value = 0;
-      const filt = this.ctx.createBiquadFilter();
-      filt.type = 'lowpass';
-      filt.frequency.value = 900;
-      this.engineOsc1 = this.ctx.createOscillator();
-      this.engineOsc1.type = 'sawtooth';
-      this.engineOsc1.frequency.value = 60;
-      this.engineOsc2 = this.ctx.createOscillator();
-      this.engineOsc2.type = 'square';
-      this.engineOsc2.frequency.value = 90;
-      const g2 = this.ctx.createGain();
-      g2.gain.value = 0.4;
-      this.engineOsc1.connect(filt);
-      this.engineOsc2.connect(g2);
-      g2.connect(filt);
-      filt.connect(this.engineGain);
-      this.engineGain.connect(this.master);
-      this.engineOsc1.start();
-      this.engineOsc2.start();
-      // Skid: looped noise through a band-pass.
-      const len = this.ctx.sampleRate * 1;
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      const bp = this.ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 1100;
-      bp.Q.value = 0.8;
-      this.skidGain = this.ctx.createGain();
-      this.skidGain.gain.value = 0;
-      src.connect(bp);
-      bp.connect(this.skidGain);
-      this.skidGain.connect(this.master);
-      src.start();
-      return true;
-    } catch {
-      return false;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    this.ctx = ctx;
+
+    // Engine: two detuned saws through a low-pass, quiet underneath.
+    this._engineGain = ctx.createGain();
+    this._engineGain.gain.value = 0.0;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 900;
+    filter.Q.value = 2;
+    this._engineOsc = ctx.createOscillator();
+    this._engineOsc.type = 'sawtooth';
+    this._engineOsc.frequency.value = 70;
+    this._engineOsc2 = ctx.createOscillator();
+    this._engineOsc2.type = 'sawtooth';
+    this._engineOsc2.frequency.value = 105;
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.value = 0.4;
+    this._engineOsc.connect(filter);
+    this._engineOsc2.connect(osc2Gain);
+    osc2Gain.connect(filter);
+    filter.connect(this._engineGain);
+    this._engineGain.connect(ctx.destination);
+    this._engineOsc.start();
+    this._engineOsc2.start();
+
+    // Skid: a looped noise buffer through a band-pass, silent until sliding.
+    const len = ctx.sampleRate;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this._skidSrc = ctx.createBufferSource();
+    this._skidSrc.buffer = buffer;
+    this._skidSrc.loop = true;
+    const skidFilter = ctx.createBiquadFilter();
+    skidFilter.type = 'bandpass';
+    skidFilter.frequency.value = 1100;
+    skidFilter.Q.value = 0.8;
+    this._skidGain = ctx.createGain();
+    this._skidGain.gain.value = 0.0;
+    this._skidSrc.connect(skidFilter);
+    skidFilter.connect(this._skidGain);
+    this._skidGain.connect(ctx.destination);
+    this._skidSrc.start();
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (!this.ctx) return;
+    const target = muted ? 0 : 1;
+    this.ctx.destination.gain?.setTargetAtTime?.(target, this.ctx.currentTime, 0.05);
+    // Not every context exposes a master gain the same way; also duck the
+    // two live voices directly so mute always works.
+    if (this._engineGain) this._engineGain.gain.setTargetAtTime(muted ? 0 : 0.055, this.ctx.currentTime, 0.05);
+    if (this._skidGain) this._skidGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+  }
+
+  // Called every frame while racing. speedNorm is 0..1 (plus boost over 1),
+  // sliding is 0..1, and `running` is false on menus so the engine idles off.
+  engine(speedNorm, sliding, running) {
+    if (!this.ctx || !this._engineOsc) return;
+    const now = this.ctx.currentTime;
+    // Five gears: each spans a fifth of the speed range. Pitch climbs inside
+    // a gear from 0.55 to 1.0 of the gear's base, then steps back down.
+    const gearCount = 5;
+    const clamped = Math.max(0, Math.min(1.15, speedNorm));
+    const gearFloat = clamped * gearCount;
+    const gear = Math.min(gearCount - 1, Math.floor(gearFloat));
+    const inGear = gearFloat - gear;
+    const base = 62 * Math.pow(1.32, gear);
+    const freq = base * (0.62 + 0.55 * inGear);
+    this._engineOsc.frequency.setTargetAtTime(freq, now, 0.06);
+    this._engineOsc2.frequency.setTargetAtTime(freq * 1.494, now, 0.06);
+    const level = running && !this.muted ? 0.035 + 0.05 * clamped : 0.0;
+    this._engineGain.gain.setTargetAtTime(level, now, 0.08);
+    if (gear !== this._lastGear) {
+      if (this._lastGear !== -1 && running) this._click();
+      this._lastGear = gear;
     }
+    // Skid follows the slide amount, capped so it never screams.
+    const skidLevel = running && !this.muted ? Math.min(0.09, sliding * 0.11) : 0.0;
+    this._skidGain.gain.setTargetAtTime(skidLevel, now, 0.05);
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
-    return this.muted;
+  _click() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = 1900;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.05, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.06);
   }
 
-  // Called every frame while racing: speedNorm 0..1, sliding 0..1.
-  setEngine(speedNorm, sliding, racing) {
-    if (!this.ctx || !this.engineGain) return;
-    const t = this.ctx.currentTime;
-    // 5-speed gearbox: pitch climbs inside each gear, then steps down at the
-    // shift — the engine note jumps instead of gliding smoothly.
-    const gear = Math.min(5, Math.floor(speedNorm * 5) + 1);
-    const frac = (speedNorm * 5) % 1;
-    const rpm = 62 + (gear - 1) * 20 + frac * 34 + Math.sin(t * 31) * 2.5;
-    if (gear !== this.gear) {
-      if (this.gear !== undefined && racing) this.blip(1500, 0.05, 'square', 0.07);
-      this.gear = gear;
-    }
-    this.engineOsc1.frequency.setTargetAtTime(rpm, t, 0.05);
-    this.engineOsc2.frequency.setTargetAtTime(rpm * 1.5 + 3, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(racing ? 0.05 + speedNorm * 0.075 : 0, t, 0.08);
-    if (this.skidGain) this.skidGain.gain.setTargetAtTime(sliding > 0.25 ? (sliding - 0.25) * 0.22 : 0, t, 0.06);
+  // One soft sine note at a time and frequency.
+  _tone(freq, start, dur, vol, type = 'sine') {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime + start;
+    const osc = this.ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.value = freq;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(vol, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
   }
 
-  // Rising whoosh for a boost pad.
-  boost() {
-    if (!this.ensure()) return;
-    const t = this.ctx.currentTime;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.type = 'sawtooth';
-    o.frequency.setValueAtTime(280, t);
-    o.frequency.exponentialRampToValueAtTime(980, t + 0.45);
-    g.gain.setValueAtTime(0.16, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-    o.connect(g);
-    g.connect(this.master);
-    o.start(t);
-    o.stop(t + 0.55);
-  }
-
-  blip(freq, dur = 0.09, type = 'sine', vol = 0.22) {
-    if (!this.ensure()) return;
-    const t = this.ctx.currentTime;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.type = type;
-    o.frequency.value = freq;
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g);
-    g.connect(this.master);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  }
-
-  countdownBeep(final) {
-    this.blip(final ? 880 : 440, final ? 0.35 : 0.12, 'square', 0.16);
-  }
-
+  // Two-note chime when a lap is completed.
   lapChime() {
-    this.blip(660, 0.1, 'sine', 0.2);
-    setTimeout(() => this.blip(990, 0.14, 'sine', 0.2), 90);
+    this._tone(880, 0, 0.22, 0.12);
+    this._tone(1318.5, 0.12, 0.3, 0.12);
   }
 
+  // Short rising arpeggio when the race is won or finished.
   fanfare() {
-    const notes = [523, 659, 784, 1047, 784, 1047];
-    notes.forEach((f, i) => setTimeout(() => this.blip(f, 0.22, 'triangle', 0.22), i * 130));
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, i) => this._tone(freq, i * 0.11, 0.34, 0.11, 'triangle'));
   }
 
-  thud() {
-    this.blip(90, 0.12, 'sawtooth', 0.25);
+  // A noise sweep that rushes up in pitch: the boost pad pickup.
+  whoosh() {
+    if (!this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    if (now - this._whooshAt < 0.25) return;
+    this._whooshAt = now;
+    const len = this.ctx.sampleRate * 0.5;
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(400, now);
+    filter.frequency.exponentialRampToValueAtTime(3200, now + 0.4);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+  }
+
+  // Countdown beep: low for 3-2-1, high for GO.
+  beep(high) {
+    this._tone(high ? 1174.7 : 587.3, 0, high ? 0.4 : 0.16, 0.12, 'square');
   }
 }

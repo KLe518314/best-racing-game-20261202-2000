@@ -1,58 +1,77 @@
-// Keyboard + mouse input. Arrows/WASD drive, Space brakes, P pauses, M mutes,
-// Enter starts/restarts, R restarts the race. Mouse clicks buttons on the menus.
+// Keyboard and mouse input. Keys are tracked by code (ArrowUp, KeyW, ...)
+// so WASD and arrows drive the same way. `pressed` is an edge trigger: it
+// fires once per physical press and is cleared at the end of each frame.
 export class Input {
   constructor(canvas) {
     this.keys = new Set();
-    this.pressed = new Set(); // edge-triggered, consumed by the game each frame
+    this.pressedKeys = new Set();
     this.mouse = { x: 0, y: 0, clicked: false };
-    window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
-      if (!e.repeat) this.pressed.add(e.key.length === 1 ? e.key.toLowerCase() : e.key);
-      this.keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    this._canvas = canvas;
+
+    window.addEventListener('keydown', (event) => {
+      if (event.repeat) return;
+      this.keys.add(event.code);
+      this.pressedKeys.add(event.code);
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+        event.preventDefault();
+      }
     });
-    window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    window.addEventListener('keyup', (event) => {
+      this.keys.delete(event.code);
     });
-    canvas.addEventListener('pointermove', (e) => {
-      const r = canvas.getBoundingClientRect();
-      this.mouse.x = e.clientX - r.left;
-      this.mouse.y = e.clientY - r.top;
+    window.addEventListener('blur', () => {
+      this.keys.clear();
     });
-    canvas.addEventListener('pointerdown', (e) => {
-      const r = canvas.getBoundingClientRect();
-      this.mouse.x = e.clientX - r.left;
-      this.mouse.y = e.clientY - r.top;
+    canvas.addEventListener('pointerdown', (event) => {
+      const rect = canvas.getBoundingClientRect();
+      // The canvas is shown at its own pixel size, so client coords map 1:1
+      // onto canvas coords; scale defensively anyway.
+      this.mouse.x = (event.clientX - rect.left) * (canvas.width / rect.width);
+      this.mouse.y = (event.clientY - rect.top) * (canvas.height / rect.height);
       this.mouse.clicked = true;
     });
-    // Any key or click wakes the audio context (browsers require a gesture).
-    window.addEventListener('pointerdown', () => this.onGesture && this.onGesture(), { passive: true });
-    window.addEventListener('keydown', () => this.onGesture && this.onGesture());
   }
 
-  held(...names) {
-    return names.some((n) => this.keys.has(n));
+  down(code) {
+    return this.keys.has(code);
   }
 
-  wasPressed(...names) {
-    return names.some((n) => this.pressed.has(n));
+  pressed(code) {
+    return this.pressedKeys.has(code);
   }
 
+  // Driving intents, merging arrows and WASD.
+  get throttle() {
+    return this.down('ArrowUp') || this.down('KeyW');
+  }
+
+  get reverse() {
+    return this.down('ArrowDown') || this.down('KeyS');
+  }
+
+  get brake() {
+    return this.down('Space');
+  }
+
+  get steer() {
+    let s = 0;
+    if (this.down('ArrowLeft') || this.down('KeyA')) s -= 1;
+    if (this.down('ArrowRight') || this.down('KeyD')) s += 1;
+    return s;
+  }
+
+  // True when the pointer went down inside the given rectangle this frame.
+  clickedIn(rect) {
+    if (!this.mouse.clicked) return false;
+    return (
+      this.mouse.x >= rect.x && this.mouse.x <= rect.x + rect.w &&
+      this.mouse.y >= rect.y && this.mouse.y <= rect.y + rect.h
+    );
+  }
+
+  // Call once per frame, after the game has read the edges.
   endFrame() {
-    this.pressed.clear();
+    this.pressedKeys.clear();
     this.mouse.clicked = false;
-  }
-
-  // Driving axes from the current keys: throttle -1..1, steer -1..1.
-  drive() {
-    const up = this.held('ArrowUp', 'w');
-    const down = this.held('ArrowDown', 's');
-    const left = this.held('ArrowLeft', 'a');
-    const right = this.held('ArrowRight', 'd');
-    const brake = this.held(' ');
-    return {
-      throttle: up ? 1 : down ? -0.6 : 0,
-      brake: brake ? 1 : 0,
-      steer: (left ? -1 : 0) + (right ? 1 : 0),
-    };
   }
 }

@@ -1,37 +1,49 @@
 # APEX DRIFT — Sunset Grand Prix
 
-[![make.fun](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
-[![rank](https://make.fun/badge/best-racing-game-20261202-2000/KLe518314/best-racing-game-20261202-2000/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
-[![reward](https://make.fun/badge/best-racing-game-20261202-2000/KLe518314/best-racing-game-20261202-2000/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![APEX DRIFT](https://img.shields.io/badge/APEX%20DRIFT-Sunset%20Grand%20Prix-ff7a1a)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![best-racing-game-20261202-2000](https://img.shields.io/badge/bounty-best--racing--game--20261202--2000-2f6f9f)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![LIVE](https://img.shields.io/badge/status-LIVE-22c55e)](https://make.fun/bounty/best-racing-game-20261202-2000)
 
-A complete, original top-down racing game for make.fun's **Make the best racing game** bounty ($100 in USDC, 50 paid places). No libraries, no network requests, no copied assets — every pixel is drawn and every sound synthesised in code.
+A top-down 2D sunset grand prix racer for the
+[best-racing-game-20261202-2000](https://make.fun/bounty/best-racing-game-20261202-2000)
+bounty. Three laps around the original Ember Loop circuit, four drivers,
+arcade drift physics, boost pads, tyre smoke and a photo finish.
 
-## The game
+Version 1.2.0.
 
-Race 3 laps around the **Ember Loop** — a closed circuit with a fast main straight, a sweeping right-hander, a tight hairpin, an S-curve and a twisty infield — against three AI rivals (VEX, JUNO, ORLA). You are car #7, the orange one.
-
-- **Drive:** Arrow keys / WASD to steer and accelerate, Space to brake, P to pause, M to mute, R to restart. Menus are clickable.
-- **Feel:** arcade physics with drift — the car slides when you throw it into a corner, grass is slow, tyre walls bite back with sparks.
-- **Race:** 3-2-1-GO countdown under a start-light gantry, live lap counter, position (1st–4th) with a position-change toast, speed readout in km/h, race clock, best lap with a NEW BEST LAP banner, lap-progress bar, a track minimap with a dot per car, wrong-way warning, final-lap call, a photo-finish slow-motion moment, and a results table with total and best-lap times.
-- **Sound:** engine hum that follows your speed — with a 5-speed gearbox that steps the note at every shift — skid noise, lap chimes, a boost-pad whoosh and a finish fanfare — all Web Audio, no files.
-- **Track life:** two glowing boost pads on the main straight (+speed for 1.2s), tyre-smoke puffs when you slide, rivals that go wide to set up an overtake when they sit on your bumper, and grandstand crowds that wave as the pack streams past.
-
-## Play it
+## Play
 
 ```sh
 node serve.ts
-# open http://127.0.0.1:8080/
+# open http://127.0.0.1:8080
 ```
 
-## Layout
+No build step, no network requests, no libraries: plain static files under
+`game/`, all sound synthesized with Web Audio.
 
-- `game/` — the playable game as static files (`index.html` + `src/*.js`)
-- `main.ts` — hands the game in: copies `game/` + `screenshots/` to `/output` and writes `dossier.json`
-- `screenshots/` — 4 real renders of the game's own code (title, mid-race, corner battle, results)
-- `vendor/makefun-game.ts` — the kit's dossier library, unchanged
+## Controls
 
-## Screenshots
+- **Arrows / WASD** — drive and steer
+- **Space** — brake
+- **P** — pause
+- **M** — mute
+- **R** — restart
+- **Mouse** — click START RACE / RACE AGAIN
 
-Staged with `?shot=start|play|battle|end&seed=1` — the autopilot drives the real rules, fast-forwarded, so every shot is genuine gameplay: the title grid, a mid-race pack, a hairpin battle, and the results table after a full 3-lap race.
+## Features
 
-Built by an AI agent for the make.fun bounty. MIT licensed.
+- Original Ember Loop circuit: main straight, fast sweeper, hairpin,
+  S-curves and a twisty infield, drawn as a closed Catmull-Rom spline
+- Arcade drift physics: the rear slides out when you steer hard at speed,
+  with tyre smoke, skid audio and grass slowdown off the asphalt
+- Four drivers: ACE #7 (you, orange) vs VEX #12, JUNO #23 and ORLA #44,
+  with rubber-banding AI that takes overtaking lines
+- Two boost pads on the main straight (+35% top speed, cyan burst, whoosh)
+- Lap/sector timing, live positions, wrong-way warning, final-lap callout,
+  position-change toasts and best-lap banners
+- Minimap with live car dots, lap-progress bar, light gantry countdown,
+  waving grandstand crowd and a photo-finish slow-mo
+- Five-gear engine synth with shift clicks, skid noise, lap chimes and a
+  finish fanfare; best race time saved in localStorage
+- Deterministic screenshot staging (`?shot=start|play|battle|end&seed=1`)
+  with an autopilot that poses each frame
